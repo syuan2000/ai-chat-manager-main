@@ -1,0 +1,424 @@
+/* Theme tokens. ui/theme.ts sets data-aicm-theme from the site's actual background color. */
+:root {
+    --aicm-line: rgba(255, 255, 255, 0.65);
+    --aicm-line-active: #fff;
+    --aicm-surface: #2f2f2f;
+    --aicm-surface-hover: #3a3a3a;
+    --aicm-border: #373737;
+    --aicm-text: #fff;
+    --aicm-muted: rgba(255, 255, 255, 0.6);
+    --aicm-accent: #f5b83d;
+    --aicm-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-aicm-theme="light"] {
+    --aicm-line: rgba(0, 0, 0, 0.65);
+    --aicm-line-active: #000;
+    --aicm-surface: #fff;
+    --aicm-surface-hover: #f4f4f4;
+    --aicm-border: #e5e5e5;
+    --aicm-text: #000;
+    --aicm-muted: rgba(0, 0, 0, 0.55);
+    --aicm-accent: #d9961a;
+    --aicm-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+/* ---------- bar ---------- */
+
+#aicm-root {
+    position: fixed;
+    top: 50%;
+    right: 20px;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    border-radius: 28px;
+    opacity: 0.5;
+    transition: opacity 0.2s ease-in-out;
+}
+
+#aicm-root:hover,
+#aicm-root:focus-within,
+#aicm-root.is-panel-open {
+    opacity: 1;
+}
+
+/* While a long jump is searching for a message, keep the bar visibly "working". */
+:root[data-aicm-seeking] #aicm-root {
+    animation: aicm-pulse 1s ease-in-out infinite;
+}
+
+#aicm-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-bottom: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--aicm-line);
+    cursor: pointer;
+}
+
+#aicm-toggle:hover,
+#aicm-root.is-panel-open #aicm-toggle {
+    color: var(--aicm-line-active);
+}
+
+/* Long conversations: cap the height and scroll the column instead of running off-screen. */
+#aicm-bar {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(70vh - 40px);
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+#aicm-bar::-webkit-scrollbar {
+    display: none;
+}
+
+.aicm-row {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: 12px;
+}
+
+.aicm-line {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: flex-end;
+    width: 20px;
+    height: 12px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    position: relative;
+    contain: layout style;
+}
+
+.aicm-line-mark {
+    height: 1px;
+    width: 40%;
+    background-color: var(--aicm-line);
+    transition: width 0.2s ease-in-out;
+}
+
+.aicm-line:hover .aicm-line-mark,
+.aicm-row.is-active .aicm-line-mark {
+    width: 95%;
+}
+
+.aicm-row.is-active .aicm-line-mark {
+    background-color: var(--aicm-line-active);
+}
+
+/* Highlight markers: left dot = highlighted prompt, right dot = highlighted reply. */
+.aicm-lane {
+    display: flex;
+    gap: 2px;
+    margin-left: 4px;
+}
+
+.aicm-dot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 8px;
+    height: 12px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+}
+
+.aicm-dot::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--aicm-accent);
+}
+
+.aicm-dot--empty {
+    visibility: hidden;
+}
+
+/* ---------- tooltip ---------- */
+
+#aicm-tooltip {
+    position: fixed;
+    transform: translateY(-50%);
+    width: 200px;
+    background: var(--aicm-surface);
+    border: solid 1px var(--aicm-border);
+    color: var(--aicm-text);
+    padding: 6px 16px;
+    pointer-events: none;
+    border-radius: 16px;
+    font-size: 14px;
+    line-height: 1.4;
+    opacity: 0;
+    transition: opacity 0.2s ease-in-out;
+    box-shadow: var(--aicm-shadow);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    line-clamp: 3;
+    -webkit-line-clamp: 3;
+    max-height: calc(1.43rem * 3);
+    overflow: hidden;
+    white-space: normal;
+}
+
+#aicm-tooltip.visible {
+    opacity: 1;
+}
+
+/* ---------- outline panel ---------- */
+
+#aicm-panel {
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    width: 280px;
+    max-height: 70vh;
+    overflow: hidden;
+    background: var(--aicm-surface);
+    color: var(--aicm-text);
+    border: solid 1px var(--aicm-border);
+    border-radius: 16px;
+    box-shadow: var(--aicm-shadow);
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+#aicm-panel[hidden] {
+    display: none;
+}
+
+.aicm-panel-header {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 12px 14px 8px;
+}
+
+.aicm-panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.aicm-panel-count {
+    color: var(--aicm-muted);
+    font-size: 12px;
+}
+
+.aicm-panel-filter {
+    margin-left: auto;
+    padding: 2px 8px;
+    border: solid 1px var(--aicm-border);
+    border-radius: 999px;
+    background: none;
+    color: var(--aicm-muted);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.aicm-panel-filter[aria-pressed="true"] {
+    color: var(--aicm-accent);
+    border-color: var(--aicm-accent);
+}
+
+/* Native momentum scrolling; overscroll-behavior keeps the chat behind from scrolling at the ends. */
+.aicm-list {
+    position: relative;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 6px 8px;
+}
+
+/* Skip rendering work for items that are off-screen in long lists. */
+.aicm-item {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 52px;
+}
+
+#aicm-panel[data-filter] .aicm-item:not(.hl-any) {
+    display: none;
+}
+
+.aicm-item-main {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.aicm-item-main:hover {
+    background: var(--aicm-surface-hover);
+}
+
+.aicm-item.is-active .aicm-item-main {
+    background: var(--aicm-surface-hover);
+    box-shadow: inset 2px 0 0 var(--aicm-line-active);
+}
+
+.aicm-item-index {
+    flex: 0 0 22px;
+    padding-top: 1px;
+    color: var(--aicm-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.aicm-item-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    line-clamp: 2;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.aicm-item.hl-user .aicm-item-text::before {
+    content: "★ ";
+    color: var(--aicm-accent);
+}
+
+.aicm-item-chip {
+    display: block;
+    width: calc(100% - 42px);
+    margin: -2px 10px 6px 32px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--aicm-accent);
+    font-size: 12px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.aicm-item-chip[hidden] {
+    display: none;
+}
+
+.aicm-item-chip::before {
+    content: "★ ";
+}
+
+.aicm-empty {
+    padding: 4px 14px 14px;
+    color: var(--aicm-muted);
+    font-size: 13px;
+}
+
+.aicm-empty[hidden] {
+    display: none;
+}
+
+/* ---------- hover star ---------- */
+
+#aicm-star {
+    position: fixed;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: solid 1px var(--aicm-border);
+    border-radius: 50%;
+    background: var(--aicm-surface);
+    color: var(--aicm-muted);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease-in-out, color 0.15s ease-in-out;
+}
+
+#aicm-star.visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+#aicm-star svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+}
+
+#aicm-star:hover,
+#aicm-star.highlighted {
+    color: var(--aicm-accent);
+}
+
+#aicm-star.highlighted svg {
+    fill: currentColor;
+}
+
+/* ---------- landing flash after a jump ---------- */
+
+[data-aicm-flash] {
+    border-radius: 12px;
+    animation: aicm-flash 1.4s ease-out;
+}
+
+@keyframes aicm-flash {
+    0% {
+        background-color: rgba(245, 184, 61, 0.22);
+    }
+
+    100% {
+        background-color: transparent;
+    }
+}
+
+@keyframes aicm-pulse {
+    0%,
+    100% {
+        opacity: 0.6;
+    }
+
+    50% {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root[data-aicm-seeking] #aicm-root {
+        animation: none;
+        opacity: 1;
+    }
+
+    [data-aicm-flash] {
+        animation: none;
+        outline: 2px solid var(--aicm-accent);
+        outline-offset: 4px;
+    }
+
+    .aicm-line-mark,
+    #aicm-tooltip,
+    #aicm-star {
+        transition: none;
+    }
+}
