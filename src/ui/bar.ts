@@ -1,210 +1,178 @@
-/**
- * The right-edge bar: an outline toggle on top of one thin line per prompt. Each row also has a lane
- * with two dots for highlights (left = the prompt, right = its reply).
- */
+import "./rail.css";
 import { platform } from "../platform";
 import type { PromptItem, Role } from "../platform/types";
-import { getPrompts, toPreview } from "../data/prompts";
-import {
-  getHighlight,
-  getHighlightsVersion,
-  makeLabel,
-  syncHighlights,
-  toggleHighlight,
-} from "../data/highlights";
-import { clearOrder, onActiveChange, setOrder } from "../nav/active";
+import { getPrompts, getIndexStatus, toPreview } from "../data/prompts";
+import { getHighlight, getHighlightsVersion, syncHighlights, toggleHighlight, makeLabel } from "../data/highlights";
+import { clearOrder, getActiveIndex, onActiveChange, setOrder } from "../nav/active";
 import { jumpToMessage } from "../nav/jump";
 import { attachPanel, detachPanel, markPanelActive, refreshPanelMarkers, setPanelItems } from "./panel";
-import { hideTooltip, showTooltip } from "./tooltip";
+import { showNearby, hideNearby, scheduleHideNearby, cancelHideNearby } from "./tooltip";
 
-const ROOT_ID = "aicm-root";
-const BAR_ID = "aicm-bar";
-const TOGGLE_ID = "aicm-toggle";
-const ROLES: Role[] = ["user", "assistant"];
-const KEEP_IN_VIEW_MARGIN = 8;
-
+let root: HTMLElement | null = null;
+let rail: HTMLElement | null = null;
+let track: HTMLElement | null = null;
+let indicator: HTMLElement | null = null;
+let counter: HTMLElement | null = null;
+let items: PromptItem[] = [];
+let conversation: string | null = null;
+let signature = "";
+let highlightVersion = -1;
+let compressed = false;
+let hoverIndex = -1;
+let openTimer: number | undefined;
+let active = -1;
+let clusters: { y: number; indices: number[] }[] = [];
 const LIST_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10" /></svg>`;
-
-/** Prompt ids the current rows were built from. */
-let builtIds: string[] = [];
-/** Highlight state the markers currently reflect. */
-let builtHighlightsVersion = -1;
-let rows: HTMLElement[] = [];
-let activeRow: HTMLElement | null = null;
-
-/** Shows/hides the highlight dots of one row from the current highlight state. */
-function applyMarkers(row: HTMLElement) {
-  const promptId = row.dataset.promptId ?? "";
-
-  row.querySelectorAll<HTMLButtonElement>(".aicm-dot").forEach((dot) => {
-    const role = dot.dataset.role as Role;
-    const highlight = getHighlight(promptId, role);
-
-    dot.classList.toggle("aicm-dot--empty", !highlight);
-    if (highlight) {
-      dot.dataset.label = highlight.label;
-      dot.setAttribute("aria-label", `Jump to highlighted ${role === "user" ? "prompt" : "reply"}`);
-    } else {
-      delete dot.dataset.label;
-      dot.removeAttribute("aria-label");
-    }
-  });
+const highlighted = (id: string) => !!(getHighlight(id, "user") || getHighlight(id, "assistant"));
+const clamp = (i: number) => Math.max(0, Math.min(items.length - 1, i));
+const percent = (i: number) => items.length <= 1 ? 50 : (i + 0.5) / items.length * 100;
+function jump(i: number, role: Role = "user") {
+  const item = items[i]; if (!item) return;
+  dismiss(); void jumpToMessage(item.id, role);
 }
-
-function createRow(item: PromptItem): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "aicm-row";
-  row.dataset.promptId = item.id;
-
-  const line = document.createElement("button");
-  line.type = "button";
-  line.className = "aicm-line";
-  line.setAttribute("aria-label", "Jump to prompt");
-
-  const mark = document.createElement("div");
-  mark.className = "aicm-line-mark";
-  line.appendChild(mark);
-
-  const promptText = () => item.text || platform.findMessage(item.id, "user")?.textContent || "";
-
-  line.addEventListener("mouseenter", () => showTooltip(line, toPreview(promptText(), 150) || "(no text)"));
-  line.addEventListener("mouseleave", hideTooltip);
-  line.addEventListener("click", (e) => {
-    hideTooltip();
-
-    // Shift-click is a shortcut to highlight the prompt.
-    if (e.shiftKey) {
-      const conversationId = platform.getConversationId();
-      if (conversationId) void toggleHighlight(conversationId, item.id, "user", makeLabel(promptText()));
-      return;
-    }
-
-    void jumpToMessage(item.id, "user");
-  });
-
-  const lane = document.createElement("div");
-  lane.className = "aicm-lane";
-
-  for (const role of ROLES) {
-    const dot = document.createElement("button");
-    dot.type = "button";
-    dot.className = "aicm-dot aicm-dot--empty";
-    dot.dataset.role = role;
-
-    dot.addEventListener("mouseenter", () => {
-      const label = dot.dataset.label;
-      if (label) showTooltip(line, `${role === "user" ? "Prompt" : "Reply"}: ${label}`);
-    });
-    dot.addEventListener("mouseleave", hideTooltip);
-    dot.addEventListener("click", () => {
-      hideTooltip();
-      void jumpToMessage(item.id, role);
-    });
-
-    lane.appendChild(dot);
+function dismiss() { window.clearTimeout(openTimer); hoverIndex = -1; hideNearby(); }
+function preview(i: number, immediate = false) {
+  if (!rail || !items.length || root?.classList.contains("is-panel-open")) return;
+  cancelHideNearby();
+  if (hoverIndex === i && !immediate) return;
+  window.clearTimeout(openTimer); hoverIndex = i;
+  const render = () => {
+    if (!rail || hoverIndex !== i || root?.classList.contains("is-panel-open")) return;
+    const start = Math.max(0, Math.min(i - 1, items.length - 3));
+    const cluster = compressed ? clusters.find(c => Math.abs(c.y - percent(i)) <= 100 * 6 / Math.max(1, track?.clientHeight ?? 360)) : undefined;
+    const indices = [...new Set([...Array.from({ length: Math.min(3, items.length) }, (_, offset) => start + offset), ...(cluster?.indices ?? [])])].sort((a, b) => a - b);
+    const nearby = indices.map(index => ({
+      index, text: toPreview(items[index].text || platform.findMessage(items[index].id, "user")?.textContent || "", 160) || "(no text)",
+      promptStar: !!getHighlight(items[index].id, "user"), reply: getHighlight(items[index].id, "assistant")?.label,
+    }));
+    showNearby(rail, nearby, i, items.length, jump);
+  };
+  if (immediate) render(); else openTimer = window.setTimeout(render, 160);
+}
+function indexAt(e: PointerEvent | MouseEvent) {
+  const rect = track!.getBoundingClientRect();
+  return clamp(Math.floor((e.clientY - rect.top) / Math.max(1, rect.height) * items.length));
+}
+function marker(y: number, cls: string) {
+  const el = document.createElement("span"); el.className = cls; el.style.top = `${y}%`; el.setAttribute("aria-hidden", "true"); return el;
+}
+function updateActive(i: number) {
+  active = i;
+  if (indicator) { indicator.hidden = i < 0 || i >= items.length; indicator.style.top = `${percent(i)}%`; }
+  if (counter && conversation) {
+    const status = getIndexStatus(conversation);
+    const partial = status === "partial";
+    const label = status === "loading" ? "Indexing…" : partial ? `${items.length} known` : `${i < 0 ? "–" : i + 1}/${items.length}`;
+    if (counter.textContent !== label) counter.textContent = label;
+    counter.title = partial ? "Partial index — some prompts may be unavailable" : "Current prompt / total prompts";
   }
-
-  row.append(line, lane);
-  applyMarkers(row);
-  return row;
+  track?.querySelectorAll<HTMLButtonElement>(".aicm-tick-target").forEach((b, idx) => { if (idx === i) b.setAttribute("aria-current", "location"); else b.removeAttribute("aria-current"); });
 }
-
-function buildRoot(): { root: HTMLElement; bar: HTMLElement } {
-  const root = document.createElement("div");
-  root.id = ROOT_ID;
-
-  const toggle = document.createElement("button");
-  toggle.id = TOGGLE_ID;
-  toggle.type = "button";
-  toggle.setAttribute("aria-label", "Prompt outline");
-  toggle.setAttribute("aria-controls", "aicm-panel");
-  toggle.innerHTML = LIST_ICON;
-
-  const bar = document.createElement("div");
-  bar.id = BAR_ID;
-
-  root.append(toggle, bar);
-  document.body.appendChild(root);
-  attachPanel(toggle, root);
-
-  return { root, bar };
+function renderRail() {
+  if (!rail || !track || !conversation) return;
+  dismiss();
+  const status = getIndexStatus(conversation);
+  rail.hidden = items.length < 3 && status !== "loading";
+  track.hidden = status === "loading" || items.length < 3;
+  rail.classList.toggle("is-loading", status === "loading");
+  const height = Math.max(24, track.getBoundingClientRect().height || Math.min(360, innerHeight * .5));
+  compressed = items.length > Math.floor(height / 24);
+  track.classList.toggle("is-compressed", compressed);
+  track.replaceChildren();
+  clusters = [];
+  track.tabIndex = compressed && !track.hidden ? 0 : -1;
+  track.setAttribute("role", compressed ? "button" : "group");
+  track.setAttribute("aria-label", compressed ? "Browse nearby prompts; use Up and Down to browse, Enter to jump, Left or Right to focus preview" : "Prompt navigation");
+  if (compressed) {
+    const count = Math.min(11, Math.max(3, Math.floor(height / 24)));
+    for (let i = 0; i < count; i++) track.append(marker((i + .5) / count * 100, "aicm-reference"));
+    // Group bookmarks by 12px bands; exact destinations remain in the outline.
+    const groups = new Map<number, number[]>();
+    items.forEach((p, i) => {
+      if (!highlighted(p.id)) return;
+      const bucket = Math.floor(percent(i) / 100 * height / 12);
+      const group = groups.get(bucket) ?? []; group.push(i); groups.set(bucket, group);
+    });
+    for (const group of groups.values()) {
+      const y = group.reduce((s, i) => s + percent(i), 0) / group.length;
+      clusters.push({ y, indices: group });
+      const el = marker(y, "aicm-bookmark-mark");
+      track.append(el);
+    }
+  } else {
+    items.forEach((p, i) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "aicm-tick-target";
+      b.style.top = `${i / items.length * 100}%`; b.style.height = `${100 / items.length}%`;
+      b.setAttribute("aria-label", `Prompt ${i + 1}: ${toPreview(p.text) || "No text"}`);
+      b.classList.toggle("is-bookmarked", highlighted(p.id));
+      b.addEventListener("pointerenter", () => preview(i));
+      b.addEventListener("focus", () => preview(i, true));
+      b.addEventListener("click", e => {
+        if (e.shiftKey && conversation) { void toggleHighlight(conversation, p.id, "user", makeLabel(p.text)); return; }
+        jump(i);
+      });
+      track!.append(b);
+    });
+  }
+  indicator = marker(0, "aicm-current-mark"); track.append(indicator);
+  updateActive(active);
 }
-
-function removeRoot(root: HTMLElement) {
-  detachPanel();
-  root.remove();
-  hideTooltip();
-  clearOrder();
-  builtIds = [];
-  rows = [];
-  activeRow = null;
+function createRoot() {
+  root = document.createElement("div"); root.id = "aicm-root";
+  const toggle = document.createElement("button"); toggle.id = "aicm-toggle"; toggle.type = "button";
+  toggle.setAttribute("aria-label", "Prompt outline"); toggle.title = "Open or close prompt outline"; toggle.setAttribute("aria-controls", "aicm-panel"); toggle.innerHTML = LIST_ICON;
+  toggle.addEventListener("click", dismiss);
+  rail = document.createElement("div"); rail.id = "aicm-adaptive-rail";
+  track = document.createElement("div"); track.id = "aicm-track";
+  counter = document.createElement("span"); counter.id = "aicm-counter";
+  const status = document.createElement("span"); status.id = "aicm-jump-status"; status.hidden = true; status.setAttribute("role", "status");
+  rail.append(track, counter); root.append(toggle, rail, status); document.body.append(root); attachPanel(toggle, root);
+  track.addEventListener("pointermove", e => { if (compressed && e.pointerType !== "touch") preview(indexAt(e)); });
+  track.addEventListener("click", e => { if (compressed) { if (root?.classList.contains("is-panel-open")) jump(indexAt(e)); else preview(indexAt(e), true); } });
+  new MutationObserver(() => {
+    if (!root?.contains(toggle)) return;
+    const open = toggle.getAttribute("aria-expanded") === "true";
+    toggle.title = open ? "Close prompt outline" : "Open prompt outline";
+    if (track) track.title = open ? "Outline open — click the rail to jump" : "Browse prompts";
+    if (open) dismiss();
+  }).observe(toggle, { attributes: true, attributeFilter: ["aria-expanded"] });
+  track.addEventListener("focus", e => { if (compressed && e.target === track) preview(clamp(active), true); });
+  track.addEventListener("keydown", e => {
+    if (!compressed || e.target !== track) return;
+    const i = hoverIndex < 0 ? clamp(active) : hoverIndex;
+    if (root?.classList.contains("is-panel-open")) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(i); } return; }
+    if (["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+      e.preventDefault(); preview(clamp(e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : i + (e.key === "ArrowUp" ? -1 : 1)), true);
+    } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(i); }
+    else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); document.querySelector<HTMLButtonElement>("#aicm-nearby:not([hidden]) button")?.focus(); }
+  });
+  rail.addEventListener("pointerenter", cancelHideNearby);
+  rail.addEventListener("pointerleave", () => { window.clearTimeout(openTimer); hoverIndex = -1; scheduleHideNearby(); });
 }
-
-/** Keeps the active row visible when the bar itself is scrolled (long conversations). */
-function keepInView(bar: HTMLElement, row: HTMLElement) {
-  const top = row.offsetTop - KEEP_IN_VIEW_MARGIN;
-  const bottom = row.offsetTop + row.offsetHeight + KEEP_IN_VIEW_MARGIN;
-
-  if (top < bar.scrollTop) bar.scrollTop = top;
-  else if (bottom > bar.scrollTop + bar.clientHeight) bar.scrollTop = bottom - bar.clientHeight;
-}
-
-function refreshMarkers() {
-  rows.forEach(applyMarkers);
-  refreshPanelMarkers();
-  builtHighlightsVersion = getHighlightsVersion();
-}
-
+function removeRoot() { dismiss(); detachPanel(); root?.remove(); root = rail = track = indicator = counter = null; items = []; signature = ""; active = -1; clearOrder(); }
 export function initBar() {
-  onActiveChange((index) => {
-    markPanelActive(index);
-
-    const row = rows[index];
-    if (!row || row === activeRow) return;
-
-    activeRow?.classList.remove("is-active");
-    row.classList.add("is-active");
-    activeRow = row;
-
-    const bar = row.parentElement;
-    if (bar) keepInView(bar, row);
+  onActiveChange(i => {
+    if (document.documentElement.hasAttribute("data-aicm-seeking")) return;
+    updateActive(i); markPanelActive(i);
   });
+  document.addEventListener("aicm-jump-finished", () => { updateActive(getActiveIndex()); markPanelActive(getActiveIndex(), false); });
+  window.addEventListener("resize", () => { if (root) renderRail(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") dismiss(); });
+  document.addEventListener("pointerdown", e => { if (e.target instanceof Node && !root?.contains(e.target) && !document.getElementById("aicm-nearby")?.contains(e.target)) dismiss(); }, true);
 }
-
-/** Builds or refreshes the bar. Cheap when nothing changed, so it's safe to call often. */
 export function updateBar() {
-  const existing = document.getElementById(ROOT_ID);
-  const conversationId = platform.getConversationId();
-
-  syncHighlights(conversationId);
-
-  const items = conversationId ? getPrompts(conversationId) : [];
-  if (items.length === 0) {
-    if (existing) removeRoot(existing);
-    return;
-  }
-
-  if (
-    existing &&
-    items.length === builtIds.length &&
-    items.every((item, i) => item.id === builtIds[i])
-  ) {
-    if (builtHighlightsVersion !== getHighlightsVersion()) refreshMarkers();
-    return;
-  }
-
-  const parts = existing
-    ? { root: existing, bar: existing.querySelector<HTMLElement>(`#${BAR_ID}`) }
-    : buildRoot();
-  if (!parts.bar) return;
-
-  hideTooltip();
-  rows = items.map(createRow);
-  parts.bar.replaceChildren(...rows);
-  activeRow = null;
-
-  builtIds = items.map((item) => item.id);
-  builtHighlightsVersion = getHighlightsVersion();
-  setOrder(builtIds);
-  setPanelItems(items);
+  const id = platform.getConversationId(); syncHighlights(id);
+  if (id !== conversation) { removeRoot(); conversation = id; }
+  if (!id) return;
+  const next = getPrompts(id);
+  if (!root) createRoot();
+  const nextSignature = JSON.stringify([getIndexStatus(id), next.map(p => [p.id, p.text])]);
+  const version = getHighlightsVersion();
+  if (signature === nextSignature && version === highlightVersion) return;
+  const changed = signature !== nextSignature;
+  const orderChanged = next.length !== items.length || next.some((p, i) => p.id !== items[i]?.id);
+  items = next; signature = nextSignature; highlightVersion = version;
+  if (orderChanged) { active = -1; setOrder(items.map(p => p.id)); } else active = getActiveIndex();
+  if (changed) setPanelItems(items); else refreshPanelMarkers();
+  renderRail();
 }

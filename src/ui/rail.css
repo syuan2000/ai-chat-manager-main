@@ -1,0 +1,76 @@
+/* Imported by bar.ts. Uses the existing theme tokens in styles.css. */
+#aicm-root { width: 56px; padding: 6px 4px; align-items: center; box-sizing: border-box; z-index: 40; opacity: 1; }
+#aicm-toggle { width: 32px; height: 32px; margin: 0; border-radius: 8px; }
+#aicm-toggle:hover, #aicm-toggle:focus-visible { background: var(--aicm-surface-hover); }
+#aicm-adaptive-rail { position: relative; width: 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+#aicm-adaptive-rail[hidden], #aicm-track[hidden], #aicm-nearby[hidden], .aicm-current-mark[hidden] { display: none; }
+#aicm-track { position: relative; width: 40px; height: min(360px, 50vh); cursor: pointer; }
+#aicm-track.is-compressed::before { content: ""; position: absolute; right: 9px; top: 0; bottom: 0; width: 1px; background: var(--aicm-border); pointer-events: none; }
+.aicm-reference, .aicm-bookmark-mark, .aicm-current-mark { position: absolute; right: 9px; transform: translateY(-50%); pointer-events: none; border-radius: 2px; }
+.aicm-reference { width: 7px; height: 1px; background: var(--aicm-line); }
+.aicm-bookmark-mark { width: 14px; height: 2px; background: var(--aicm-accent); }
+.aicm-current-mark { width: 22px; height: 3px; background: var(--aicm-line-active); }
+.aicm-tick-target { position: absolute; left: 0; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.aicm-tick-target::after { content: ""; position: absolute; right: 9px; top: 50%; width: 9px; height: 1px; background: var(--aicm-line); }
+.aicm-tick-target.is-bookmarked::after { width: 14px; height: 2px; background: var(--aicm-accent); }
+.aicm-tick-target:hover::after { width: 20px; }
+#aicm-counter { font: 11px/1.4 system-ui,sans-serif; font-variant-numeric: tabular-nums; color: var(--aicm-muted); text-align: center; white-space: nowrap; }
+#aicm-adaptive-rail.is-loading { min-height: calc(min(360px, 50vh) + 18px); justify-content: center; }
+#aicm-nearby { position: absolute; top: 50%; right: calc(100% + 8px); transform: translateY(-50%); width: min(280px, calc(100vw - 100px)); max-height: 65vh; overflow: auto; padding: 8px; box-sizing: border-box; background: var(--aicm-surface); border: 1px solid var(--aicm-border); color: var(--aicm-text); border-radius: 12px; box-shadow: var(--aicm-shadow); font: 13px/1.4 system-ui,sans-serif; }
+.aicm-nearby-heading { color: var(--aicm-muted); padding: 4px 8px 8px; font-size: 11px; }
+.aicm-nearby-item, .aicm-nearby-reply { display: block; width: 100%; min-height: 32px; text-align: left; border: 0; border-radius: 7px; padding: 7px 8px; background: transparent; color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.aicm-nearby-item.is-selected, .aicm-nearby-item:hover, .aicm-nearby-reply:hover { background: var(--aicm-surface-hover); }
+.aicm-nearby-reply { color: var(--aicm-accent); font-size: 12px; }
+#aicm-root button:focus-visible, #aicm-track:focus-visible { outline: 2px solid var(--aicm-line-active); outline-offset: 2px; }
+#aicm-root.is-panel-open #aicm-nearby { display: none; }
+@media (max-width: 900px) {
+  #aicm-root { width: 40px; right: 4px; }
+  #aicm-adaptive-rail { display: none; }
+  #aicm-panel { max-width: calc(100vw - 64px); }
+}
+
+/* Phase 1: shared prompt/reply row, selected toggle, responsive spacing. */
+#aicm-root { right: clamp(4px, 1.3vw, 20px); }
+#aicm-toggle { flex-shrink: 0; }
+#aicm-toggle[aria-expanded="true"] { background: var(--aicm-surface-hover); color: var(--aicm-line-active); box-shadow: inset 0 0 0 1px var(--aicm-line); }
+#aicm-root.is-panel-open #aicm-track { cursor: default; }
+/* Outline is a separate body child. Group the existing prompt and reply buttons. */
+#aicm-panel { width: clamp(240px, 28vw, 340px); max-width: calc(100vw - 76px); max-height: min(70vh, calc(100dvh - 112px)); box-sizing: border-box; z-index: 41; }
+#aicm-panel .aicm-panel-header { flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 12px 12px 8px; }
+#aicm-panel .aicm-panel-title { letter-spacing: .035em; }
+#aicm-panel .aicm-list { min-height: 0; padding: 4px 7px 8px; }
+#aicm-panel .aicm-item { border-radius: 10px; margin-bottom: 4px; padding: 2px; }
+#aicm-panel .aicm-item:hover, #aicm-panel .aicm-item:focus-within, #aicm-panel .aicm-item.is-active { background: var(--aicm-surface-hover); }
+#aicm-panel .aicm-item.is-active { box-shadow: inset 2px 0 0 var(--aicm-line-active); }
+#aicm-panel .aicm-item-main, #aicm-panel .aicm-item.is-active .aicm-item-main { background: transparent; box-shadow: none; padding: 8px; gap: 8px; min-height: 36px; }
+#aicm-panel .aicm-item-index { flex-basis: 24px; }
+#aicm-panel .aicm-item-chip { width: calc(100% - 40px); margin: 0 4px 4px 36px; padding: 4px 6px; min-height: 28px; border-radius: 6px; }
+#aicm-panel .aicm-item-chip:hover, .aicm-nearby-reply:hover { text-decoration: underline; }
+#aicm-panel button:focus-visible { outline: 2px solid var(--aicm-line-active); outline-offset: -2px; }
+#aicm-nearby { width: clamp(240px, 28vw, 340px); max-width: calc(100vw - 88px); max-height: min(65vh, calc(100dvh - 112px)); }
+.aicm-nearby-group { border-radius: 8px; margin-bottom: 3px; padding: 2px; }
+.aicm-nearby-group:hover, .aicm-nearby-group:focus-within, .aicm-nearby-group.is-selected { background: var(--aicm-surface-hover); }
+.aicm-nearby-group .aicm-nearby-item:hover, .aicm-nearby-group .aicm-nearby-reply:hover { background: transparent; }
+.aicm-nearby-reply { width: calc(100% - 12px); margin-left: 12px; min-height: 28px; }
+:root[data-aicm-seeking] #aicm-root { animation: none; opacity: 1; }
+#aicm-jump-status { position: absolute; right: calc(100% + 8px); top: 0; max-width: min(220px, calc(100vw - 70px)); width: max-content; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--aicm-border); background: var(--aicm-surface); color: var(--aicm-text); box-shadow: var(--aicm-shadow); font: 12px/1.4 system-ui,sans-serif; pointer-events: none; }
+#aicm-jump-status[hidden] { display: none; }
+/* When the outline is open, keep the feedback above it rather than over a row. */
+#aicm-root.is-panel-open #aicm-jump-status { top: auto; bottom: calc(100% + 4px); right: 0; }
+@media (max-width: 900px) {
+  #aicm-root { right: 4px; }
+  #aicm-panel { width: min(320px, calc(100vw - 64px)); max-width: calc(100vw - 64px); }
+  #aicm-panel .aicm-panel-header { padding: 10px 10px 6px; }
+}
+@media (max-height: 480px) {
+  #aicm-panel, #aicm-nearby { max-height: calc(100dvh - 48px); }
+  #aicm-panel .aicm-panel-header { padding-block: 6px; }
+}
+/* Pointer selection uses the grouped background; retain a clear keyboard focus ring. */
+#aicm-panel button:focus:not(:focus-visible), #aicm-root button:focus:not(:focus-visible) { outline: none; }
+@media (max-width: 420px) {
+  #aicm-panel .aicm-panel-header { gap: 6px; }
+  #aicm-panel .aicm-panel-filter { margin-left: 0; }
+  #aicm-panel .aicm-item-main { padding: 7px 5px; }
+  #aicm-panel .aicm-item-chip { margin-left: 32px; width: calc(100% - 36px); }
+}
