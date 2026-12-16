@@ -113,7 +113,9 @@ export async function jumpToMessage(id: string, role: Role): Promise<void> {
         if (settled) {
           const rect = settled.getBoundingClientRect();
           if (rect.bottom > Math.max(72, base) && rect.top < window.innerHeight) {
-            flash(settled); outcome = "success"; reachedAt ??= performance.now(); return;
+            flash(settled); 
+            outcome = "success"; 
+            reachedAt ??= performance.now(); return;
           }
         }
         // It unmounted or moved during the landing: resume seeking.
@@ -121,7 +123,9 @@ export async function jumpToMessage(id: string, role: Role): Promise<void> {
       const units = platform.getUnits();
       const known = units.flatMap(u => { const i = index.get(u.promptId); return i === undefined ? [] : [{ ...u, i }]; });
       if (!known.length || targetIndex === undefined) {
-        if (performance.now() - lastProgress > STALL_MS) { outcome = "no-indexed-units"; break; }
+        if (performance.now() - lastProgress > STALL_MS) {
+          outcome = "no-indexed-units"; break; 
+        }
         await waitForRender(signature(), signal); continue;
       }
       const lowest = Math.min(...known.map(u => u.i));
@@ -156,29 +160,8 @@ export async function jumpToMessage(id: string, role: Role): Promise<void> {
       const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       // At a boundary, explore the other side of a missing in-range target.
       if (gap === 0 && ((direction < 0 && beforeTop <= 1) || (direction > 0 && beforeTop >= max - 1))) direction *= -1;
-      console.debug("[AICM step]", {
-  iteration: iterations,
-  target: targetIndex + 1,
-  lowest: lowest + 1,
-  highest: highest + 1,
-  nearest: nearest.i + 1,
-  direction: direction < 0 ? "up" : "down",
-  gap,
-  step: Math.round(step),
-  scrollTop: beforeTop,
-  maxScroll: max,
-  viewport,
-  reversals,
-  stalledMs: Math.round(
-    performance.now() - lastProgress
-  ),
-});
       instant(scroller, beforeTop + direction * Math.max(24, step));
-      console.debug("[AICM scroll result]", {
-  before: beforeTop,
-  after: scroller.scrollTop,
-  moved: scroller.scrollTop - beforeTop,
-});
+
       iterations++;
       await waitForRender(before, signal);
     }

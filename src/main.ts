@@ -2,7 +2,7 @@ import "./styles.css";
 import { isSupported, platform } from "./platform";
 import { onPromptsChanged } from "./data/prompts";
 import { onHighlightsChanged } from "./data/highlights";
-import { initActive } from "./nav/active";
+import { initActive, refreshActive } from "./nav/active";
 import { cancelJump } from "./nav/jump";
 import { initBar, updateBar } from "./ui/bar";
 import { initPanel } from "./ui/panel";
@@ -13,15 +13,31 @@ import { startHealthCheck } from "./health-check";
 const THROTTLE_MS = 200;
 let timer: number | undefined;
 let conversation: string | null = null;
+const instanceId = Math.random().toString(36).slice(2, 8);
+
+declare const chrome: {
+    runtime?: {
+        id?: string;
+    };
+};
+
 function update() {
   timer = undefined;
+  console.debug("[AICM instance]", {
+    instanceId,
+    contextValid: !!chrome.runtime?.id,
+    conversationId: platform.getConversationId()
+});
   try {
     const id = platform.getConversationId();
     const switched = id !== conversation;
     if (switched) { conversation = id; cancelJump(); }
     // Don't rebuild the rail or merge/refetch prompts for each intermediate scroll.
     if (!switched && document.documentElement.hasAttribute("data-aicm-seeking")) return;
-    syncTheme(); updateBar();
+    syncTheme();
+    updateBar();
+    refreshActive();
+
   } catch (error) { console.error("[AI Chat Manager] update failed", error); }
 }
 function scheduleUpdate() { if (timer === undefined) timer = window.setTimeout(update, THROTTLE_MS); }

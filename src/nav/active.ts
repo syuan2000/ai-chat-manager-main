@@ -30,7 +30,9 @@ export function onActiveChange(callback: (index: number) => void) {
 }
 
 function currentIndex(): number | null {
-  const units = platform.getUnits();
+  const units = platform.getUnits().filter(
+    unit => indexById.has(unit.promptId)
+);
   if (units.length === 0) return null;
 
   const line = window.innerHeight * REFERENCE_LINE;
@@ -62,6 +64,14 @@ function currentIndex(): number | null {
 function update() {
   frame = 0;
   const index = currentIndex();
+  console.debug("[AICM active]", {
+    calculated: index === null ? null : index + 1,
+    previous: activeIndex + 1,
+    seeking: document.documentElement.hasAttribute(
+        "data-aicm-seeking"
+    ),
+    referenceLine: window.innerHeight * REFERENCE_LINE
+});
   if (index === null || index === activeIndex) return;
 
   activeIndex = index;
@@ -70,6 +80,9 @@ function update() {
 
 function scheduleUpdate() {
   if (!frame) frame = requestAnimationFrame(update);
+}
+export function refreshActive() {
+    scheduleUpdate();
 }
 
 export function initActive() {
