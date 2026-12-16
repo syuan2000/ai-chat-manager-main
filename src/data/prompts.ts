@@ -68,7 +68,11 @@ export function getIndexStatus(id: string): IndexStatus {
 }
 export function getPrompts(id: string): PromptItem[] {
   const switched = current !== id;
-  if (switched) { current = id; window.clearTimeout(retry); retry = undefined; }
+  if (switched) { 
+    current = id;
+    window.clearTimeout(retry);
+    retry = undefined; 
+  }
   const e = entryFor(id);
   const visible = platform.getUnits().filter(u => u.role === "user");
   const known = new Set(e.full?.map(p => p.id) ?? []);
@@ -77,9 +81,19 @@ export function getPrompts(id: string): PromptItem[] {
   }
   const unknown = [...e.rendered.keys()].some(k => !known.has(k) && !e.ignored.has(k));
   if (!e.full || unknown || (switched && Date.now() - e.fetchedAt > STALE)) void load(id, e);
-  const result = [...(e.full ?? [])];
-  for (const [key, item] of e.rendered) if (!known.has(key) && (!e.full || !e.ignored.has(key))) result.push(item);
-  // Retain visible fallback prompts even if the server snapshot did not contain them.
-  for (const u of visible) if (!result.some(p => p.id === u.promptId)) result.push({ id: u.promptId, text: toPreview(u.el.textContent ?? "", 600) });
-  return result;
+  if (e.full !== null) {
+      return [...e.full];
+  }
+
+  // Don't expose potentially stale DOM messages
+  // while indexing a newly opened conversation.
+  if (platform.fetchPrompts) {
+      return [];
+  }
+
+  // DOM-only fallback for platforms without a fetch API.
+  return visible.map(u => ({
+      id: u.promptId,
+      text: toPreview(u.el.textContent ?? "", 600)
+  }));
 }
