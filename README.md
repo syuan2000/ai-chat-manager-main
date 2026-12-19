@@ -86,11 +86,6 @@ Everything site-specific is behind the `PlatformAdapter` interface in `src/platf
 - **Claude support** and **Gemini support**: the platform layer is ready; each needs an adapter.
 - Collapsing long replies.
 
-## Donate
-
-If this extension saved you time, consider buying me a coffee:
-
-**[buymeacoffee.com/nandkishorjadoun](https://buymeacoffee.com/nandkishorjadoun)**
 
 ## Contributing
 

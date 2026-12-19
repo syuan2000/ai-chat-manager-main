@@ -6,7 +6,7 @@
 import { platform } from "../platform";
 import type { PromptItem } from "../platform/types";
 import { getHighlight } from "../data/highlights";
-import { toPreview } from "../data/prompts";
+import { toPreview, getIndexStatus, isIndexFetching, onPromptsChanged, refreshPrompts } from "../data/prompts";
 import { getActiveIndex } from "../nav/active";
 import { jumpToMessage } from "../nav/jump";
 
@@ -27,6 +27,27 @@ let list: HTMLElement | null = null;
 let empty: HTMLElement | null = null;
 let countEl: HTMLElement | null = null;
 let filterBtn: HTMLButtonElement | null = null;
+let refreshBtn: HTMLButtonElement | null = null;
+let statusEl: HTMLElement | null = null;
+
+function updateIndexStatus() {
+  if (!refreshBtn || !statusEl) return;
+  const id = platform.getConversationId();
+  const supported = !!platform.fetchPrompts && !!id;
+  const status = id ? getIndexStatus(id) : "partial";
+  const fetching = !!id && isIndexFetching(id);
+  refreshBtn.hidden = !supported;
+  refreshBtn.disabled = !supported || fetching;
+  refreshBtn.classList.toggle("is-refreshing", fetching);
+  refreshBtn.title = fetching ? "Refreshing prompts…" : "Refresh prompt index";
+  refreshBtn.setAttribute("aria-label", refreshBtn.title);
+  const message = !supported ? "" : status === "loading" ? "Indexing…" :
+    status === "refreshing" ? "Refreshing prompts…" :
+    status === "partial" ? "Prompt list may be outdated. Refresh to retry." : "";
+  if (statusEl.textContent !== message) statusEl.textContent = message;
+  statusEl.hidden = !message;
+  statusEl.classList.toggle("is-stale", status === "partial");
+}
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -61,7 +82,17 @@ function ensurePanel(): HTMLElement {
     updateEmpty();
   });
 
-  header.append(title, countEl, filterBtn);
+  refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "aicm-panel-refresh";
+  refreshBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg>';
+  refreshBtn.addEventListener("click", () => { refreshPrompts(); updateIndexStatus(); });
+  header.append(title, countEl, filterBtn, refreshBtn);
+
+  statusEl = document.createElement("div");
+  statusEl.className = "aicm-panel-index-status";
+  statusEl.setAttribute("role", "status");
+  statusEl.hidden = true;
 
   list = document.createElement("div");
   list.className = "aicm-list";
@@ -71,7 +102,7 @@ function ensurePanel(): HTMLElement {
   empty.textContent = "No highlights yet. Hover a message and click the star.";
   empty.hidden = true;
 
-  panel.append(header, list, empty);
+  panel.append(header, statusEl, list, empty);
   document.body.appendChild(panel);
   return panel;
 }
@@ -135,6 +166,7 @@ function setOpen(next: boolean) {
   if (!next) return;
 
   position();
+  updateIndexStatus();
   if (dirty) renderList();
   markPanelActive(getActiveIndex(), false);
 }
@@ -157,7 +189,7 @@ export function detachPanel() {
 export function setPanelItems(newItems: PromptItem[]) {
   items = newItems;
   dirty = true;
-  if (open) renderList();
+  if (open) { renderList(); updateIndexStatus(); markPanelActive(getActiveIndex(), false); }
 }
 
 /** Updates highlight markers on the existing items (cheaper than a full rebuild). */
@@ -202,6 +234,7 @@ export function markPanelActive(index: number, animate = true) {
 }
 
 export function initPanel() {
+  onPromptsChanged(() => { if (open) updateIndexStatus(); });
   document.addEventListener(
     "pointerdown",
     (e) => {
@@ -220,3 +253,4 @@ export function initPanel() {
 
   window.addEventListener("resize", () => open && position());
 }
+

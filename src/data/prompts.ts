@@ -5,27 +5,46 @@ const MAX_CACHED = 10;
 const COOLDOWN = 3000;
 const BACKOFF = 30000;
 const STALE = 60000;
+const MAX_ATTEMPTS = 3;
+
 export type IndexStatus = "loading" | "ready" | "refreshing" | "partial";
+
+interface Pending {
+  kind: "unknown" | "edited";
+  text: string;
+  previousServerText?: string;
+  attempts: number;
+  visible: boolean;
+}
+
 interface Entry {
   full: PromptItem[] | null;
-  rendered: Map<string, PromptItem>;
-  ignored: Set<string>;
+  // DOM observations are hints to revalidate, NEVER sources for the verified index.
+  observed: Map<string, string>;
+  pending: Map<string, Pending>;
   loading: boolean;
   failed: boolean;
+  needsFetch: boolean;
   nextAttempt: number;
   fetchedAt: number;
 }
+
 const cache = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 let current: string | null = null;
 let retry: number | undefined;
+
 export function onPromptsChanged(cb: () => void) { listeners.add(cb); }
 function notify() { listeners.forEach(cb => cb()); }
 export function toPreview(raw: string, max = 120): string {
   return raw.slice(0, 600).replace(/\s+/g, " ").trim().substring(0, max);
 }
+
 function entryFor(id: string): Entry {
-  const e = cache.get(id) ?? { full: null, rendered: new Map(), ignored: new Set(), loading: false, failed: false, nextAttempt: 0, fetchedAt: 0 };
+  const e: Entry = cache.get(id) ?? {
+    full: null, observed: new Map(), pending: new Map(), loading: false,
+    failed: false, needsFetch: true, nextAttempt: 0, fetchedAt: 0,
+  };
   cache.delete(id); cache.set(id, e);
   while (cache.size > MAX_CACHED) {
     const oldest = cache.keys().next().value;
@@ -34,66 +53,147 @@ function entryFor(id: string): Entry {
   }
   return e;
 }
-function scheduleRetry(id: string, e: Entry) {
-  if (retry !== undefined || current !== id) return;
-  retry = window.setTimeout(() => { retry = undefined; if (current === id && cache.get(id) === e) notify(); }, Math.max(50, e.nextAttempt - Date.now()));
+
+function clearRetry() {
+  window.clearTimeout(retry); retry = undefined;
 }
-async function load(id: string, e: Entry) {
-  if (!platform.fetchPrompts || e.loading) return;
-  if (Date.now() < e.nextAttempt) { scheduleRetry(id, e); return; }
+function isCurrent(id: string, e: Entry) {
+  return current === id && platform.getConversationId() === id && cache.get(id) === e;
+}
+function scheduleRetry(id: string, e: Entry) {
+  if (retry !== undefined || !isCurrent(id, e)) return;
+  retry = window.setTimeout(() => {
+    retry = undefined;
+    if (isCurrent(id, e)) notify();
+  }, Math.max(50, e.nextAttempt - Date.now()));
+}
+function relevant(p: Pending) { return p.kind === "edited" || p.visible; }
+function hasPending(e: Entry) {
+  for (const p of e.pending.values()) if (relevant(p) && p.attempts < MAX_ATTEMPTS) return true;
+  return false;
+}
+
+async function load(id: string, e: Entry, force = false) {
+  if (!platform.fetchPrompts || e.loading || !isCurrent(id, e)) return;
+  if (!force && Date.now() < e.nextAttempt) { scheduleRetry(id, e); return; }
+  clearRetry();
   e.loading = true;
-  const requestedIds = [...e.rendered.keys()];
+  e.needsFetch = false;
+  const requested = [...e.pending.entries()].filter(([, p]) => relevant(p) && p.attempts < MAX_ATTEMPTS);
+  notify();
   try {
     const full = await platform.fetchPrompts(id);
+    // Store responses only in the cache entry for their own conversation.
     if (cache.get(id) !== e) return;
     e.full = full.map(p => ({ id: p.id, text: toPreview(p.text, 600) }));
-    const ids = new Set(full.map(p => p.id));
-    e.ignored = new Set(requestedIds.filter(k => !ids.has(k)));
-    // Drop previously seen items that are absent from the authoritative branch.
-    for (const k of requestedIds) e.rendered.delete(k);
-    e.failed = false; e.fetchedAt = Date.now(); e.nextAttempt = Date.now() + COOLDOWN;
+    const verified = new Map(e.full.map(p => [p.id, p.text]));
+    for (const [key, p] of e.pending) {
+      const serverText = verified.get(key);
+      const resolved = p.kind === "unknown"
+        ? verified.has(key)
+        : !verified.has(key) || serverText === p.text || serverText !== p.previousServerText;
+      if (resolved) e.pending.delete(key);
+    }
+    e.failed = false;
+    e.fetchedAt = Date.now();
+    e.nextAttempt = Date.now() + COOLDOWN;
   } catch (err) {
-    e.failed = true; e.nextAttempt = Date.now() + BACKOFF;
-    console.warn("[AI Chat Manager] Prompt index unavailable", err);
+    e.failed = true;
+    e.nextAttempt = Date.now() + BACKOFF;
+    console.warn("[AI Chat Manager] Could not refresh prompt index", err);
   } finally {
+    // Count only candidates that existed when this request started, and remain unresolved.
+    for (const [key, p] of requested) {
+      if (e.pending.get(key) === p) p.attempts++;
+    }
     e.loading = false;
-    if (current === id && cache.get(id) === e) notify();
+    if (isCurrent(id, e)) {
+      if (hasPending(e) || e.needsFetch) scheduleRetry(id, e);
+      console.debug("[AICM index]", {
+          conversationId: id,
+          verifiedCount: e.full?.length ?? 0,
+          failed: e.failed
+      });
+
+      console.table(
+          [...e.pending.entries()].map(([key, p]) => ({
+              id: key,
+              kind: p.kind,
+              attempts: p.attempts,
+              visible: p.visible,
+              existsInBackend: e.full?.some(item => item.id === key)
+          }))
+      );
+      notify();
+    }
   }
 }
+
 export function getIndexStatus(id: string): IndexStatus {
-  const e = cache.get(id);
   if (!platform.fetchPrompts) return "partial";
-  if (!e || !e.full) return e?.failed ? "partial" : "loading";
-  return e.loading ? "refreshing" : e.failed ? "partial" : "ready";
+  const e = cache.get(id);
+  if (!e || e.full === null) return e?.failed ? "partial" : "loading";
+  if (e.loading || e.needsFetch || hasPending(e)) return "refreshing";
+  return e.failed || [...e.pending.values()].some(relevant) ? "partial" : "ready";
 }
+
+/** Explicit recovery, without deleting highlights or the last verified snapshot. */
+export function refreshPrompts(): void {
+  const id = platform.getConversationId();
+  if (!id || id !== current || !platform.fetchPrompts) return;
+  const e = entryFor(id);
+  if (e.loading) return; // UI disables the button while a request is in flight.
+  e.pending.clear();
+  e.observed.clear();
+  e.failed = false;
+  e.needsFetch = true;
+  e.nextAttempt = 0;
+  void load(id, e, true);
+}
+
+export function isIndexFetching(id: string): boolean {
+  return cache.get(id)?.loading ?? false;
+}
+
 export function getPrompts(id: string): PromptItem[] {
   const switched = current !== id;
-  if (switched) { 
-    current = id;
-    window.clearTimeout(retry);
-    retry = undefined; 
-  }
+  if (switched) { current = id; clearRetry(); }
   const e = entryFor(id);
+  if (switched) {
+    // A new visit can retry previously exhausted candidates; no DOM hints cross chats.
+    e.pending.clear(); e.observed.clear();
+    if (e.full === null || e.failed || Date.now() - e.fetchedAt > STALE) e.needsFetch = true;
+  }
   const visible = platform.getUnits().filter(u => u.role === "user");
-  const known = new Set(e.full?.map(p => p.id) ?? []);
+  if (!platform.fetchPrompts) {
+    const unique = new Map(visible.map(u => [u.promptId, { id: u.promptId, text: toPreview(u.el.textContent ?? "", 600) }]));
+    return [...unique.values()];
+  }
+
+  const known = new Map(e.full?.map(p => [p.id, p.text]) ?? []);
+  const visibleIds = new Set(visible.map(u => u.promptId));
+  // Remember the retry budget even when a virtualized prompt temporarily unmounts.
+  // Off-screen unknown hints do not cause repeated requests or stale UI warnings.
+  for (const [key, p] of e.pending) p.visible = visibleIds.has(key);
   for (const u of visible) {
-    if (!known.has(u.promptId)) e.rendered.set(u.promptId, { id: u.promptId, text: toPreview(u.el.textContent ?? "", 600) });
+    const key = u.promptId;
+    const text = toPreview(u.el.textContent ?? "", 600);
+    if (!known.has(key)) {
+      if (!e.pending.has(key)) e.pending.set(key, { kind: "unknown", text, attempts: 0, visible: true });
+      continue;
+    }
+    const previous = e.observed.get(key);
+    const existing = e.pending.get(key);
+    if (previous && text && previous !== text && text !== known.get(key) &&
+        (existing?.kind !== "edited" || existing.text !== text)) {
+      e.pending.set(key, { kind: "edited", text, previousServerText: known.get(key), attempts: 0, visible: true });
+    }
+    if (text) e.observed.set(key, text);
   }
-  const unknown = [...e.rendered.keys()].some(k => !known.has(k) && !e.ignored.has(k));
-  if (!e.full || unknown || (switched && Date.now() - e.fetchedAt > STALE)) void load(id, e);
-  if (e.full !== null) {
-      return [...e.full];
-  }
+  // Keep bookkeeping bounded to the active verified branch.
+  for (const key of e.observed.keys()) if (!known.has(key)) e.observed.delete(key);
+  if (e.needsFetch || hasPending(e)) void load(id, e);
 
-  // Don't expose potentially stale DOM messages
-  // while indexing a newly opened conversation.
-  if (platform.fetchPrompts) {
-      return [];
-  }
-
-  // DOM-only fallback for platforms without a fetch API.
-  return visible.map(u => ({
-      id: u.promptId,
-      text: toPreview(u.el.textContent ?? "", 600)
-  }));
+  // Never append unverified DOM entries, including during initial loading or fetch failure.
+  return e.full ? [...e.full] : [];
 }

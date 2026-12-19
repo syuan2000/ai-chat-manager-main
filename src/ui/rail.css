@@ -74,3 +74,21 @@
   #aicm-panel .aicm-item-main { padding: 7px 5px; }
   #aicm-panel .aicm-item-chip { margin-left: 32px; width: calc(100% - 36px); }
 }
+
+/* Manual prompt-index recovery, inside the existing outline only. */
+#aicm-panel .aicm-panel-refresh {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; flex: 0 0 28px; padding: 0;
+  color: var(--aicm-muted); background: transparent; border: 0;
+  border-radius: 7px; cursor: pointer;
+}
+#aicm-panel .aicm-panel-refresh[hidden], #aicm-panel .aicm-panel-index-status[hidden] { display: none; }
+#aicm-panel .aicm-panel-refresh:hover { color: var(--aicm-text); background: var(--aicm-surface-hover); }
+#aicm-panel .aicm-panel-refresh:disabled { opacity: .55; cursor: default; }
+#aicm-panel .aicm-panel-refresh.is-refreshing svg { animation: aicm-refresh-rotate 1s linear infinite; }
+#aicm-panel .aicm-panel-index-status { padding: 0 12px 8px; color: var(--aicm-muted); font-size: 11px; }
+#aicm-panel .aicm-panel-index-status.is-stale { color: var(--aicm-accent); }
+@keyframes aicm-refresh-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #aicm-panel .aicm-panel-refresh.is-refreshing svg { animation: none; }
+}

@@ -73,7 +73,7 @@ function renderRail() {
   dismiss();
   const status = getIndexStatus(conversation);
   rail.hidden = items.length < 3 && status !== "loading";
-  track.hidden = status === "loading" || items.length < 3;
+  track.hidden = status === "loading";
   rail.classList.toggle("is-loading", status === "loading");
   const height = Math.max(24, track.getBoundingClientRect().height || Math.min(360, innerHeight * .5));
   compressed = items.length > Math.floor(height / 24);
