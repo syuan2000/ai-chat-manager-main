@@ -1,101 +1,42 @@
-# AI Chat Manager
+# AI Chat Manager — MVP stabilization patch
 
-A small browser extension that makes long AI chat conversations easier to navigate. It adds a prompt bar on the right edge of the page, an on-demand outline of all your prompts, and highlights for the messages that matter. Currently supports ChatGPT; the code is organised so other sites can be added.
+This is a cumulative replacement-file patch, not a new extension or a new feature release.
+Base: GitHub `syuan2000/ai-chat-manager-main`, branch `chat`, plus the previously delivered conversation synchronization fix. The branch did not yet contain that fix or the later local jump experiments. This patch includes the earlier sync replacements unchanged (except main.ts) so they are not lost.
 
-## Features
+## Install
 
-- **Prompt bar**: one thin line per prompt on the right edge. Hover for a preview, click to jump there. The line for the prompt you're currently reading is highlighted, even while you're deep inside a long reply.
-- **Every prompt, not just the rendered ones**: ChatGPT only renders the messages near the viewport, so the bar reads the full prompt list from the conversation itself.
-- **Jump anywhere**: clicking a prompt that isn't rendered yet scrolls toward it until it appears, then animates to it and briefly flashes it. Scrolling, touching or pressing a key cancels a jump in progress.
-- **Outline panel**: click the list icon above the bar to open a numbered list of all your prompts with their text. It follows your reading position and closes with Esc or a click outside.
-- **Highlights**: hover any prompt or reply and click the star to mark it (shift-click a bar to highlight a prompt). A dot appears next to that prompt's line (left dot = prompt, right dot = reply), and the outline can filter to highlights only. Highlights are saved per conversation in this browser and don't sync across devices.
-- **Follows the site's theme**: light/dark is detected from the page itself, not the OS setting.
-- **Health check**: if the site changes its markup and nothing matches any more, a warning is logged to the console instead of failing silently.
+Copy the eight files under src/ into the same paths in your checkout. If you made additional local edits, review your diff before replacing. No manifest, permissions, dependencies, CSS, storage schema, or new UI features are added.
 
-## Setup
+- src/nav/jump.ts — bounded, cancellable seeking; one rendered-unit scan per seeking iteration; no repeated mutation-observer scans. Uses the existing direct-target path, progressive top seeking with fallback, adaptive steps, and a 150 ms render-check interval. Default budget is 30 s; a distance over 30 prompts must show measured index progress before it can use the 90 s safety ceiling. Stall protection remains 6.5 s. Genuine failures are reported, not hidden.
+- src/nav/active.ts — pause position calculation during a jump; recompute when it ends (success, cancellation, or failure); remove per-scroll debug spam.
+- src/main.ts — skip redundant update scheduling while jumping in the same conversation, but process route changes and resume after the jump. Preserves previous sync observer text/key changes.
+- src/health-check.ts — check only once indexing is ready, verified prompts exist, and no automated jump is running; still warn on sustained missing messages after two checks.
+- src/platform/chatgpt.ts, src/data/prompts.ts, src/ui/panel.ts, src/ui/bar.ts — unchanged from the previous sync ZIP: backend-only index, conversation ownership, bounded verification attempts, accurate sync status, and existing outline/rail.
 
-### 1. Prerequisites
+Run `npm run build` in your project (install dependencies first if necessary). Reload the unpacked extension at chrome://extensions, then **reload the ChatGPT page itself**. Reloading only the extension can leave an invalidated content script in an existing tab. That browser lifecycle error cannot be repaired by a jump change.
 
-- Node.js
-- pnpm
-- A Chromium-based browser (Chrome, Edge, Brave, Arc, ...) with ChatGPT open at <https://chatgpt.com>
+## Automated checks (optional)
 
-### 2. Build it
+Use Node 24 and run from your project root:
+- node tests/sync-regression.mjs
+- node tests/navigation-regression.mjs
 
-```bash
-git clone https://github.com/NandkishorJadoun/ai-chat-manager.git
-cd ai-chat-manager
-pnpm install
-pnpm run build
-```
+The tests execute the actual TypeScript source after stripping types with Node, against mocked DOM, timers, and backend responses. They cover prior-conversation isolation, fresh manual refresh, bounded unknown retry, new prompts, edits/branch replacement, API failures, out-of-order chat responses, paused/resumed tracking, health checks, cold and warm jumps, cold middle navigation, replies, stalls, cancellation, superseded clicks, and chat switching while seeking.
 
-### 3. Load it into your browser
+The cold simulation deliberately takes over 30 seconds while continuously making progress. The test verifies completion before the extended hard cap; simulated timing is NOT a real-world performance measurement. A stalled simulation must stop before 10 seconds; a warm direct simulation must finish within one second.
 
-1. Go to `chrome://extensions/`
-2. Turn on **Developer mode** (top right)
-3. Click **Load unpacked**
-4. Pick the `dist/` folder
+## Live MVP acceptance checklist
 
-Open or refresh ChatGPT and the bar appears on the right side of any conversation.
+1. Build: npm run build succeeds; no unexpected console errors after a ChatGPT tab reload.
+2. Open 3-, 35-, and 130-prompt chats: verified count and active position are correct; responsive rail, hover preview, outline and highlights still work.
+3. Switch A -> B -> A rapidly: no foreign prompts or wrong highlights. Distinguish ChatGPT's own requests from extension requests via Initiator; fresh cached data should normally not refetch.
+4. Add a prompt and edit an early prompt: index eventually matches backend-confirmed active branch; one unchanged manual refresh does not produce false stale warnings.
+5. Jump to nearby prompt, distant middle prompt, first and last prompt, and highlighted reply. The correct destination must be reached (not merely a success log). Compare cold and warm separately. Reload tab before a cold test and do not visit older history first.
+6. Press Esc during a jump, click a different destination mid-jump, and switch conversations: old jump must stop and position tracking resume.
+7. Save and remove highlights, reload the page, switch chats: marks remain scoped and persistent.
+8. Leave chat idle: no continuous extension fetches; no active-index or instance log spam. Test with DevTools closed as well.
+9. Disconnect network briefly: keep previous verified list, recover via bounded retry or existing manual refresh.
 
-## Project structure
+## Remaining limitations
 
-```
-manifest.json            extension manifest (permissions, which sites it runs on)
-vite.config.ts           builds src/main.ts into dist/main.js + dist/main.css
-src/
-  main.ts                entry point: wires everything together, one throttled page observer
-  styles.css             all styles, themed with CSS variables
-  health-check.ts        console warning when the site's markup stops matching
-  platform/              everything specific to one AI chat site
-    types.ts             the PlatformAdapter interface
-    index.ts             picks the adapter for the current site
-    chatgpt.ts           ChatGPT selectors + its conversation data
-  data/
-    prompts.ts           the prompt list: the site's full list merged with what's rendered
-    highlights.ts        highlight storage (chrome.storage.local)
-  nav/
-    active.ts            which prompt you're currently reading
-    jump.ts              scrolling to a message, including ones not rendered yet
-  ui/
-    bar.ts               the right-edge bar and highlight dots
-    panel.ts             the outline panel
-    star.ts              the hover star that toggles highlights
-    tooltip.ts           shared hover tooltip
-    theme.ts             light/dark detection
-```
-
-## Adding another AI chat site
-
-Everything site-specific is behind the `PlatformAdapter` interface in `src/platform/types.ts`.
-
-1. Create `src/platform/<site>.ts` implementing it. The key piece is a stable way to find each message and to tell which prompt it belongs to. Prefer `data-*` / `aria-*` attributes over class names.
-2. Add the adapter to `ADAPTERS` in `src/platform/index.ts`.
-3. Add the site to `content_scripts[0].matches` in `manifest.json`.
-
-`fetchPrompts` is optional. Without it the bar only lists the prompts the page has rendered.
-
-## Troubleshooting
-
-- **Nothing appears**: refresh the tab after loading or updating the extension, and check the page console for `[AI Chat Manager]` warnings. A "No chat messages matched" warning means the site's markup changed; update `src/platform/chatgpt.ts`.
-- **A jump stops short**: a long jump scrolls until the page renders the target and gives up when it stops making progress. Click it again, or scroll closer first.
-- **Highlights don't save**: make sure `"storage"` is listed under `permissions` in `manifest.json`, then reload the extension.
-
-## Roadmap
-
-- **Claude support** and **Gemini support**: the platform layer is ready; each needs an adapter.
-- Collapsing long replies.
-
-## Donate
-
-If this extension saved you time, consider buying me a coffee:
-
-**[buymeacoffee.com/nandkishorjadoun](https://buymeacoffee.com/nandkishorjadoun)**
-
-## Contributing
-
-Bug reports, ideas, and PRs are welcome. Open an issue or send a pull request. If you're changing how something looks, a screenshot or GIF helps a lot.
-
-## Contact
-
-Open an issue or PR on [GitHub](https://github.com/NandkishorJadoun/ai-chat-manager).
+No full TypeScript/Vite build or live Chrome run was available in this workspace. The undocumented ChatGPT DOM/backend may change. A cold long-distance jump can still be slow or fail if ChatGPT never renders the target. A 90-second ceiling is not a speed target. No additional preloading, React-internal hooks, speculative network request, or background polling is introduced. An ambiguous uncached DOM ID can still cause bounded verification requests; it does not get appended to the index. Branch changes with no detectable new ID or text can still require manual refresh. This release candidate should only be distributed after the live acceptance checks pass; do not treat mocked results as a guarantee of zero bugs.
