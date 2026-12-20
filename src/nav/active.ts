@@ -63,15 +63,8 @@ function currentIndex(): number | null {
 
 function update() {
   frame = 0;
+  if (document.documentElement.hasAttribute("data-aicm-seeking")) return;
   const index = currentIndex();
-  console.debug("[AICM active]", {
-    calculated: index === null ? null : index + 1,
-    previous: activeIndex + 1,
-    seeking: document.documentElement.hasAttribute(
-        "data-aicm-seeking"
-    ),
-    referenceLine: window.innerHeight * REFERENCE_LINE
-});
   if (index === null || index === activeIndex) return;
 
   activeIndex = index;
@@ -79,6 +72,7 @@ function update() {
 }
 
 function scheduleUpdate() {
+  if (document.documentElement.hasAttribute("data-aicm-seeking")) return;
   if (!frame) frame = requestAnimationFrame(update);
 }
 export function refreshActive() {
@@ -90,6 +84,11 @@ export function initActive() {
   // element the site happens to use as its scroll container.
   document.addEventListener("scroll", scheduleUpdate, { capture: true, passive: true });
   window.addEventListener("resize", scheduleUpdate);
+  // Registered before the bar's completion listener, so that listener sees the settled index.
+  document.addEventListener("aicm-jump-finished", () => {
+    if (frame) cancelAnimationFrame(frame);
+    update();
+  });
 }
 
 /** Call whenever the list of prompts changes. */

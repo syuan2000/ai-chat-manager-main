@@ -11,6 +11,73 @@
 import type { PlatformAdapter, PromptItem, RenderedUnit, Role } from "./types";
 
 const UNIT_KEY = "data-chatgpt-search-unit-key";
+const MAX_SCOPES = 20;
+
+// Ownership comes from the backend, not the URL at the moment a DOM node appears.
+// Keep inactive branches as well: switching branches must not look like switching chats.
+interface ConversationScope {
+  owned: Set<string>;
+  active: Set<string>;
+}
+const scopes = new Map<string, ConversationScope>();
+
+function conversationId(): string | null {
+  const rawId = location.pathname.match(/\/c\/([^/?#]+)/)?.[1];
+
+  if (!rawId) return null;
+
+  try {
+    const id = decodeURIComponent(rawId);
+
+    // Temporary conversations aren't valid backend fetch targets.
+    if (id.startsWith("local-chatgpt:")) {
+      return null;
+    }
+
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+function rememberScope(id: string, data: any, prompts: PromptItem[]) {
+  const active = new Set(prompts.map(p => p.id));
+  const owned = new Set(active);
+  for (const node of Object.values(data?.mapping ?? {}) as any[]) {
+    if (isVisibleUserMessage(node?.message) && node.message.id) {
+      owned.add(String(node.message.id));
+    }
+  }
+  scopes.delete(id);
+  scopes.set(id, { owned, active });
+  while (scopes.size > MAX_SCOPES) {
+    const oldest = scopes.keys().next().value;
+    if (oldest === undefined) break;
+    scopes.delete(oldest);
+  }
+}
+
+function currentScope() {
+  const id = conversationId();
+  const scope = id ? scopes.get(id) : undefined;
+  if (!id || !scope) return null;
+  // Keep recently visited scopes even when no fetch was needed.
+  scopes.delete(id);
+  scopes.set(id, scope);
+  return { id, scope };
+}
+
+function belongsHere(unit: RenderedUnit, context: NonNullable<ReturnType<typeof currentScope>>) {
+  const { id, scope } = context;
+  if (!unit.el.isConnected || unit.el.closest("[hidden], [inert]")) return false;
+  // A prompt may exist in more than one conversation (e.g. a copied branch).
+  if (scope.owned.has(unit.promptId)) return true;
+  for (const [otherId, other] of scopes) {
+    if (otherId !== id && other.owned.has(unit.promptId)) return false;
+  }
+  // Not yet verified anywhere: allow change detection to investigate it.
+  return true;
+}
 
 function parseUnit(el: HTMLElement): RenderedUnit | null {
   const key = el.getAttribute(UNIT_KEY) ?? "";
@@ -87,7 +154,10 @@ async function fetchPrompts(conversationId: string): Promise<PromptItem[]> {
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-  return extractPrompts(await res.json());
+  const data = await res.json();
+  const prompts = extractPrompts(data);
+  rememberScope(conversationId, data, prompts);
+  return prompts;
 }
 
 export const chatgpt: PlatformAdapter = {
@@ -96,9 +166,12 @@ export const chatgpt: PlatformAdapter = {
   matches: (url) => url.hostname === "chatgpt.com",
 
   // Matches /c/<id> and /g/g-p-.../c/<id> (project chats).
-  getConversationId: () => location.pathname.match(/\/c\/([^/?#]+)/)?.[1] ?? null,
+  getConversationId: conversationId,
 
   getUnits() {
+    const context = currentScope();
+    // Initial request establishes ownership before any stale DOM is read.
+    if (!context) return [];
     const units: RenderedUnit[] = [];
     const seen = new Set<string>();
 
@@ -107,7 +180,7 @@ export const chatgpt: PlatformAdapter = {
       if (!key || seen.has(key)) return;
 
       const unit = parseUnit(el);
-      if (!unit) return;
+      if (!unit || !belongsHere(unit, context)) return;
 
       seen.add(key);
       units.push(unit);
@@ -117,17 +190,27 @@ export const chatgpt: PlatformAdapter = {
   },
 
   unitFromTarget(target) {
+    const context = currentScope();
+    if (!context) return null;
     if (!(target instanceof Element)) return null;
     const el = target.closest<HTMLElement>(`[${UNIT_KEY}]`);
-    return el ? parseUnit(el) : null;
+    const unit = el ? parseUnit(el) : null;
+    // Don't attach a highlight to an unverified or inactive prompt.
+    return unit && context.scope.active.has(unit.promptId) && belongsHere(unit, context) ? unit : null;
   },
 
   findMessage(promptId, role) {
+    const context = currentScope();
+    if (!context || !context.scope.active.has(promptId)) return null;
     // An answer can be split into several units; the last one is the final answer.
     const matches = document.querySelectorAll<HTMLElement>(
       `[${UNIT_KEY}^="${CSS.escape(promptId)}:"][${UNIT_KEY}$=":${role}"]`,
     );
-    return matches.length > 0 ? matches[matches.length - 1] : null;
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const unit = parseUnit(matches[i]);
+      if (unit && belongsHere(unit, context)) return unit.el;
+    }
+    return null;
   },
 
   fetchPrompts,

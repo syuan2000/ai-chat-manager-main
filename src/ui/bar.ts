@@ -62,9 +62,9 @@ function updateActive(i: number) {
   if (counter && conversation) {
     const status = getIndexStatus(conversation);
     const partial = status === "partial";
-    const label = status === "loading" ? "Indexing…" : partial ? `${items.length} known` : `${i < 0 ? "–" : i + 1}/${items.length}`;
+    const label = status === "loading" ? "Indexing…" : `${i < 0 ? "–" : i + 1}/${items.length}`;
     if (counter.textContent !== label) counter.textContent = label;
-    counter.title = partial ? "Partial index — some prompts may be unavailable" : "Current prompt / total prompts";
+    counter.title = partial ? "Last verified prompt index — open outline to retry" : "Current prompt / total prompts";
   }
   track?.querySelectorAll<HTMLButtonElement>(".aicm-tick-target").forEach((b, idx) => { if (idx === i) b.setAttribute("aria-current", "location"); else b.removeAttribute("aria-current"); });
 }

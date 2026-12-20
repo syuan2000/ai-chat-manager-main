@@ -39,11 +39,13 @@ function updateIndexStatus() {
   refreshBtn.hidden = !supported;
   refreshBtn.disabled = !supported || fetching;
   refreshBtn.classList.toggle("is-refreshing", fetching);
-  refreshBtn.title = fetching ? "Refreshing prompts…" : "Refresh prompt index";
+  // Keep the quiet outline-only icon as a recovery path even if a DOM change was missed.
+  refreshBtn.title = fetching ? "Updating prompts…" :
+    status === "partial" ? "Retry prompt sync" : "Check for prompt updates";
   refreshBtn.setAttribute("aria-label", refreshBtn.title);
   const message = !supported ? "" : status === "loading" ? "Indexing…" :
-    status === "refreshing" ? "Refreshing prompts…" :
-    status === "partial" ? "Prompt list may be outdated. Refresh to retry." : "";
+    status === "refreshing" ? "Updating…" :
+    status === "partial" ? "Couldn't update prompts. Retry." : "";
   if (statusEl.textContent !== message) statusEl.textContent = message;
   statusEl.hidden = !message;
   statusEl.classList.toggle("is-stale", status === "partial");
